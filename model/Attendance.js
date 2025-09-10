@@ -7,7 +7,9 @@ const attendanceSchema = new mongoose.Schema({
     date: String,
     photo: String,
     outTime: String,
-    date: String,
+    
+    // date: String,
+    status: { type: String, enum: ["present", "absent", "leave","halfday"], required: true },
     inLocation: String,
     outLocation: String,
 
