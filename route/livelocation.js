@@ -69,7 +69,7 @@ router.post("/update-location", async (req, res) => {
 
     
     const docSnap = await docRef.get();
-    const existingData = docSnap.data() || {};
+    const existingData = docSnap.data() || {}; 
     const history = existingData.history || {};
     const todayHistory = history[dateKey] || [];
 

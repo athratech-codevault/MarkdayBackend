@@ -5,10 +5,9 @@ const router = express.Router();
 const ExcelJS = require("exceljs");
 const Notification = require("../model/Notification");
 const Profile = require('../model/empslry');   
+const { protect, authorize } = require("../middleware/auth");
 
-// ------------------ DOWNLOAD ATTENDANCE ------------------
-
-router.post("/download", async (req, res) => {
+router.post("/download",protect,authorize('hr_admin'), async (req, res) => {
   try {
     let { date, fromDate, toDate } = req.body;
     let records = [];
@@ -94,7 +93,7 @@ router.post("/download", async (req, res) => {
 
 // ------------------ DOWNLOAD PROFILES ------------------
 
-router.get("/download-profiles", async (req, res) => {
+router.get("/download-profiles",protect,authorize('hr_admin'), async (req, res) => {
   try {
     const users = await Employee.find().lean();
     const userIds = users.map(u => u._id);
@@ -165,7 +164,7 @@ router.get("/download-profiles", async (req, res) => {
 
 // ------------------ USERS ------------------
 
-router.get('/user', async (req, res) => {
+router.get('/user',protect,authorize('hr_admin','admin'), async (req, res) => {
   try {
     const employees = await Employee.find({})
       .select('empId name email phone hireDate photo designation')
@@ -196,7 +195,7 @@ router.get('/user', async (req, res) => {
 
 // ------------------ ATTENDANCE ------------------
 
-router.get("/attendances", async (req, res) => {
+router.get("/attendances",protect,authorize('hr_admin','admin'), async (req, res) => {
   try {
     const { empId } = req.query;
     const query = empId ? { empId } : {};
@@ -298,7 +297,7 @@ router.delete('/user/:empId/delete', async (req, res) => {
 });
 
 
-// ------------------ NOTIFICATIONS ------------------
+
 
 router.get('/notifications/:empId', async (req, res) => {
   try {
@@ -311,5 +310,41 @@ router.get('/notifications/:empId', async (req, res) => {
   }
 });
 
+router.get("/hr/employees", protect, authorize("hr_admin", "admin"), async (req, res) => {
 
+  const employees = await User.find({
+    companyCode: req.user.companyCode,
+    role: "employee"
+  });
+
+  res.json(employees);
+});
+router.post("/api/hr/sync-employee", async (req, res) => {
+  if (req.headers["x-api-key"] !== "ims-secret") {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  const { empId, name, email, phone, role, companyCode } = req.body;
+
+  const existing = await User.findOne({ empId, companyCode });
+
+  if (existing) {
+    return res.json({ message: "Already exists" });
+  }
+
+  const newUser = new User({
+    empId,
+    name,
+    email,
+    phone,
+    role,
+    companyCode,
+    password: "123456",
+    hireDate: new Date()
+  });
+
+  await newUser.save();
+
+  res.json({ message: "Employee synced to Attendance Portal" });
+});
 module.exports = router;

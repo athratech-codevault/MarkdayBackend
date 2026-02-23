@@ -2,6 +2,48 @@ const express = require('express');
 const Profile = require('../model/empslry');
 const Employee = require('../model/user');
 const router = express.Router();
+const axios=require('axios');
+
+router.post("/hr/sync-employee", async (req, res) => {
+  try {
+    if (req.headers["x-api-key"] !== "ims-secret") {
+      return res.status(401).json({ error: "Unauthorized IMS" });
+    }
+
+    const { empId, name, email, phone, role, companyCode } = req.body;
+
+    if (!empId || !name || !email || !phone || !companyCode) {
+      return res.status(400).json({ error: "Missing required fields" });
+    }
+
+    const existing = await Employee.findOne({ empId, companyCode });
+
+    if (existing) {
+      return res.json({ message: "Employee already exists" });
+    }
+
+    const hashedPassword = await bcrypt.hash("123456", 10);
+
+    const newUser = new Employee({
+      empId,
+      name,
+      email,
+      phone,
+      role: role || "employee",
+      companyCode,
+      hireDate: new Date(),
+      password: hashedPassword
+    });
+
+    await newUser.save();
+
+    res.json({ message: "Employee synced successfully" });
+
+  } catch (err) {
+    console.error("Sync error:", err);
+    res.status(500).json({ error: "Sync error" });
+  }
+});
 
 
 router.post('/add-details', async (req, res) => {
