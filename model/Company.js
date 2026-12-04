@@ -1,0 +1,113 @@
+const mongoose = require("mongoose");
+
+const companySchema = new mongoose.Schema(
+{
+    companyCode:{
+        type:String,
+        required:true,
+        unique:true,
+        uppercase:true,
+        trim:true
+    },
+
+    companyName:{
+        type:String,
+        required:true,
+        trim:true
+    },
+
+    email:{
+        type:String,
+        trim:true,
+        lowercase:true
+    },
+
+    phone:{
+        type:String,
+        trim:true
+    },
+
+    address:{
+        type:String,
+        default:""
+    },
+
+    website:{
+        type:String,
+        default:""
+    },
+
+    logo:{
+        type:String,
+        default:""
+    },
+
+    ownerId:{
+        type:mongoose.Schema.Types.ObjectId,
+        ref:"User"
+    },
+//     financeEmail: {
+//   type: String,
+//   required: true,
+// },
+
+    timezone:{
+        type:String,
+        default:"Asia/Kolkata"
+    },
+
+    attendanceSettings:{
+        gpsRequired:{
+            type:Boolean,
+            default:true
+        },
+
+        selfieRequired:{
+            type:Boolean,
+            default:false
+        },
+
+        attendanceRadius:{
+            type:Number,
+            default:100
+        }
+    },
+
+    status:{
+        type:String,
+        enum:[
+            "active",
+            "inactive",
+            "suspended",
+            "blocked"
+        ],
+        default:"active"
+    },
+
+    isDeleted:{
+        type:Boolean,
+        default:false
+    },
+
+    notes:{
+        type:String,
+        default:""
+    }
+},
+{
+    timestamps:true
+});
+
+companySchema.index({
+    companyCode:1
+});
+
+companySchema.index({
+    status:1
+});
+
+module.exports =
+mongoose.model(
+    "Company",
+    companySchema
+);

@@ -1,10 +1,6 @@
 const jwt = require("jsonwebtoken");
 const User = require("../model/user");
 
-/* =====================================================
-   🔐 AUTH MIDDLEWARE
-===================================================== */
-
 exports.protect = async (req, res, next) => {
   try {
     let token;
@@ -18,7 +14,8 @@ exports.protect = async (req, res, next) => {
 
     if (!token) {
       return res.status(401).json({
-        message: "Not authorized. Token missing.",
+        success: false,
+        message: "Token missing"
       });
     }
 
@@ -28,35 +25,34 @@ exports.protect = async (req, res, next) => {
 
     if (!user) {
       return res.status(401).json({
-        message: "User no longer exists.",
+        success: false,
+        message: "User not found"
       });
     }
 
+    // 🔥 SaaS CONTEXT
     req.user = user;
+    req.userId = user._id;
+    req.companyId = user.companyId;
+    req.role = user.role;
+
     next();
+
   } catch (err) {
-    console.error("Auth Middleware Error:", err.message);
     return res.status(401).json({
-      message: "Invalid or expired token.",
+      success: false,
+      message: "Invalid token"
     });
   }
 };
 
-/* =====================================================
-   👑 ROLE BASED AUTHORIZATION
-===================================================== */
-
-exports.authorize = (...allowedRoles) => {
+exports.authorize = (...roles) => {
   return (req, res, next) => {
-    if (!req.user) {
-      return res.status(401).json({
-        message: "Unauthorized access.",
-      });
-    }
 
-    if (!allowedRoles.includes(req.user.role)) {
+    if (!roles.includes(req.role)) {
       return res.status(403).json({
-        message: `Access denied for role: ${req.user.role}`,
+        success: false,
+        message: "Access denied"
       });
     }
 

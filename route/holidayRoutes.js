@@ -4,7 +4,7 @@ const router = express.Router();
 const Holiday = require("../model/holidays");
 
 
-router.post("/", async (req, res) => {
+router.post("/add-holiday", async (req, res) => {
   try {
     const { name, date, day } = req.body;
     const newHoliday = new Holiday({ name, date, day });
@@ -28,4 +28,3 @@ router.get("/get", async (req, res) => {
 });
 
 module.exports = router;
-

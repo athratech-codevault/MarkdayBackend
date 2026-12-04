@@ -12,7 +12,7 @@ const attendanceSchema = new mongoose.Schema({
     status: { type: String, enum: ["present", "absent", "leave","halfday"], required: true },
     inLocation: String,
     outLocation: String,
-
+    
 });
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

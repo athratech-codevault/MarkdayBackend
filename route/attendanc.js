@@ -7,16 +7,56 @@ const Holiday = require("../model/holidays"); // 👈 Add this
 
 require('dotenv').config();
 
+function convertTo24Hour(timeStr) {
+    const [time, modifier] = timeStr.split(" ");
+    let [hours, minutes, seconds] = time.split(":");
+
+    if (modifier === "PM" && hours !== "12") {
+        hours = parseInt(hours, 10) + 12;
+    }
+
+    if (modifier === "AM" && hours === "12") {
+        hours = "00";
+    }
+
+    return `${hours}:${minutes}:${seconds}`;
+}
 async function getAddressFromCoords(coords) {
     try {
-        const [lat, lng] = coords.split(',').map(s => s.trim());
+        const [lat, lng] = coords
+            .split(',')
+            .map(s => s.trim());
+
+        if (!lat || !lng) {
+            return coords;
+        }
+
         const response = await axios.get(
-            `https://api.opencagedata.com/geocode/v1/json?q=${lat}+${lng}&key=${process.env.OPENCAGE_API_KEY}`
+            "https://us1.locationiq.com/v1/reverse",
+            {
+                params: {
+                    key: process.env.LOCATIONIQ_API_KEY,
+                    lat: lat,
+                    lon: lng,
+                    format: "json",
+                    addressdetails: 1,
+                },
+            }
         );
-        const formatted = (response.data.results && response.data.results[0] && response.data.results[0].formatted) || coords;
+
+        const formatted =
+            response.data?.display_name || coords;
+
         return formatted;
+
     } catch (error) {
-        console.error('Geocoding error:', error.message);
+        console.error(
+            "LocationIQ Geocoding Error:",
+            error.response?.data || error.message
+        );
+
+        // LocationIQ fail ho to coordinates return honge
+        // attendance phir bhi mark ho jayegi
         return coords;
     }
 }
@@ -114,6 +154,38 @@ router.post('/mark', async (req, res) => {
     } catch (err) {
         console.error('Attendance Save Error:', err);
         res.status(500).json({ error: 'Failed to mark attendance' });
+    }
+});
+router.get('/test-location', async (req, res) => {
+    try {
+        const response = await axios.get(
+            "https://us1.locationiq.com/v1/reverse",
+            {
+                params: {
+                    key: process.env.LOCATIONIQ_API_KEY,
+                    lat: 28.6139,
+                    lon: 77.2090,
+                    format: "json",
+                    addressdetails: 1
+                }
+            }
+        );
+
+        res.json({
+            success: true,
+            data: response.data
+        });
+
+    } catch (error) {
+        console.error(
+            "LocationIQ Test Error:",
+            error.response?.data || error.message
+        );
+
+        res.status(500).json({
+            success: false,
+            error: error.response?.data || error.message
+        });
     }
 });
 

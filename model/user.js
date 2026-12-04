@@ -10,6 +10,21 @@ const userSchema = new mongoose.Schema({
     required: true,
     unique: true
   },
+  companyId: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: "Company",
+  required: true,
+  index: true
+},
+permissions: {
+  type: [String],
+  default: []
+},
+department: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: "Department",
+  required: true,
+},
     password: String,
     gender: String,
     dob: String,
@@ -30,9 +45,16 @@ const userSchema = new mongoose.Schema({
       min: 0
     }
   },
-
+  fcmToken: {
+    type: String,
+    default: null
+  },
   
-
+  reportingManager: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    default: null
+  },
   
   role: {
     type: String,

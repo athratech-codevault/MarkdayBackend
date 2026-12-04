@@ -7,18 +7,41 @@ const MonthlySummary= require('../model/recodattendance')
 const ExcelJS = require("exceljs");
 const Profile = require("../model/empslry");
 const Holiday = require('../model/holidays'); 
-
+const { protect, authorize } = require("../middleware/auth");
 async function getProfileByEmpId(empId) {
-  let profile = await Profile.findOne({ user: empId });
-  if (profile) return profile;
+  try {
+    const employee = await Employee.findOne({ empId });
 
-  const employee = await Employee.findOne({ empId });
-  if (employee) {
-    profile = await Profile.findOne({ users: employee._id });
+    console.log("EMPLOYEE:", employee);
+
+    if (!employee) return null;
+
+    // Try all possible fields
+    let profile =
+      await Profile.findOne({ user: employee._id });
+
+    if (!profile) {
+      profile =
+        await Profile.findOne({ users: employee._id });
+    }
+
+    if (!profile) {
+      profile =
+        await Profile.findOne({ empId: empId });
+    }
+
+    if (!profile) {
+      profile =
+        await Profile.findOne({ user: empId });
+    }
+
+    console.log("PROFILE:", profile);
+
     return profile;
+  } catch (error) {
+    console.error("Profile fetch error:", error);
+    return null;
   }
-
-  return null;
 }
 
 const monthNames = [
@@ -53,105 +76,281 @@ async function calculateWorkingDays(year, month) {
   return workingDays;
 }
 
+
+
+// ================= Get All Payroll List ==================
+router.get("/list", async (req, res) => {
+  try {
+    // Get payrolls latest first
+    const payrolls = await Payroll.find()
+      .sort({ createdAt: -1 })
+      .lean();
+
+    // Get employees
+    const employees = await Employee.find()
+      .select("empId name")
+      .lean();
+
+    // Employee Map
+    const employeeMap = employees.reduce((acc, emp) => {
+      acc[emp.empId] = emp.name;
+      return acc;
+    }, {});
+
+    const data = payrolls.map((p) => ({
+      _id: p._id,
+
+      // Employee
+      empId: p.empId,
+      name: employeeMap[p.empId] || "Unknown",
+
+      // Payroll
+      month: p.month,
+
+      // Attendance
+      totalOfficeDays: p.totalOfficeDays || 0,
+      presentDays: p.presentDays || 0,
+      leaveDays: p.leaveDays || 0,
+      absentDays: p.absentDays || 0,
+
+      // Rest Day / Holiday
+      holidayDays:
+        p.holidayDays ||
+        p.restDays ||
+        p.weekOffDays ||
+        0,
+
+      // OT
+      overtimeHours:
+        p.overtimeHours ||
+        p.otHours ||
+        0,
+
+      overtimeAmount:
+        p.overtimeAmount ||
+        p.otAmount ||
+        0,
+
+      // Salary
+      salary: p.salary || 0,
+      perDayCost: p.perDayCost || 0,
+
+      // Payable Days
+      payableDays:
+        p.payableDays ||
+        (
+          (p.presentDays || 0) +
+          (p.leaveDays || 0) +
+          (p.holidayDays || 0)
+        ),
+
+      // Gross
+      grossSalary:
+        p.grossSalary ||
+        p.gross ||
+        0,
+
+      // Deductions
+      advance: p.advance || 0,
+      food: p.food || 0,
+      stay: p.stay || 0,
+
+      // Final
+      netPayable:
+        p.netPayable ||
+        p.netPay ||
+        0,
+
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    }));
+
+    return res.status(200).json({
+      success: true,
+      count: data.length,
+      payrolls: data,
+    });
+
+  } catch (error) {
+    console.error("Payroll List Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Error fetching payroll list",
+      error: error.message,
+    });
+  }
+});
 // ================= Download Payroll Excel ==================
 router.get("/download/:month", async (req, res) => {
   try {
     const { month } = req.params;
-    let year, m;
 
-    if (/^\d{4}-\d{2}$/.test(month)) {
-      [year, m] = month.split("-");
-    } else {
-      const parts = month.split(/[- ]/);
-      if (parts.length !== 2) return res.status(400).json({ message: "Invalid month format" });
-      const [mon, yr] = parts;
-      year = yr;
-      const idx = monthNames.findIndex(n => n.toLowerCase().startsWith(mon.toLowerCase()));
-      if (idx < 0) return res.status(400).json({ message: "Invalid month name" });
-      m = (idx + 1).toString().padStart(2, "0");
-    }
-
-    const formattedMonth = `${monthNames[parseInt(m) - 1]}-${year}`;
-    const prefix = `${year}-${m}`;
-
-    const employees = await Employee.find();
-    const summaries = await MonthlySummary.find({ month: prefix });
-    const payrollMap = {};
-    const payrollsFromDB = await Payroll.find({ month: prefix });
-    payrollsFromDB.forEach(p => (payrollMap[p.empId] = p));
-
-    const profiles = await Profile.find().populate("users");
-    const profileByEmpId = {};
-    const profileByUserId = {};
-
-    profiles.forEach(p => {
-      if (p.user) profileByEmpId[p.user] = p; 
-      if (p.users) profileByUserId[p.users.toString()] = p; 
-    });
-
-    const totalOfficeDays = await calculateWorkingDays(parseInt(year), parseInt(m));
-    const payrolls = [];
-
-    for (const emp of employees) {
-      const summary = summaries.find(s => s.empId === emp.empId) || {};
-      const payroll = payrollMap[emp.empId] || {};
-      const profile = profileByEmpId[emp.empId] || profileByUserId[emp._id.toString()] || {};
-
-      payrolls.push({
-        empId: emp.empId,
-        name: emp.name,
-        designation: profile.Des ?? "",
-        company: profile.Company_Name ?? "",
-        bankName: profile.userAccount?.bank_name ?? "",
-        accountNumber: profile.userAccount?.account_number ?? "",
-        ifsc: profile.userAccount?.Ifsc_code ?? "",
-        month: formattedMonth,
-        totalOfficeDays,
-        presentDays: summary.present || 0,
-        leaveDays: summary.leave || 0,
-        absentDays: summary.absent || 0,
-        salary: payroll.salary ?? 0,
-        perDayCost: payroll.perDayCost ?? 0,
-        advance: payroll.advance ?? 0,
-        food: payroll.food ?? 0,
-        netPayable: payroll.netPayable ?? 0,
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      return res.status(400).json({
+        success: false,
+        message: "Month format must be YYYY-MM",
       });
     }
+
+    let [year, m] = month.split("-");
+    const prefix = `${year}-${m}`;
+    const formattedMonth = `${monthNames[parseInt(m) - 1]}-${year}`;
+
+    const payrolls = await Payroll.find({ month: prefix }).lean();
+    const employees = await Employee.find().lean();
+
+    const payrollMap = new Map();
+    payrolls.forEach((p) => payrollMap.set(p.empId, p));
 
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet(`Payroll-${formattedMonth}`);
 
     worksheet.columns = [
+      // ================= EMPLOYEE =================
       { header: "Employee ID", key: "empId", width: 15 },
-      { header: "Name", key: "name", width: 20 },
+      { header: "Employee Name", key: "name", width: 25 },
       { header: "Designation", key: "designation", width: 20 },
       { header: "Company", key: "company", width: 20 },
+
+      // ================= BANK =================
       { header: "Bank Name", key: "bankName", width: 20 },
-      { header: "Account Number", key: "accountNumber", width: 40 },
+      { header: "Account Number", key: "accountNumber", width: 25 },
       { header: "IFSC Code", key: "ifsc", width: 15 },
-      { header: "Month", key: "month", width: 15 },
-      { header: "Total Office Days", key: "totalOfficeDays", width: 18 },
-      { header: "Present Days", key: "presentDays", width: 15 },
-      { header: "Leave Days", key: "leaveDays", width: 15 },
-      { header: "Absent Days", key: "absentDays", width: 15 },
+
+      // ================= SALARY =================
       { header: "Salary", key: "salary", width: 15 },
-      { header: "Per Day Cost", key: "perDayCost", width: 15 },
-      { header: "Advance", key: "advance", width: 15 },
-      { header: "Food", key: "food", width: 15 },
+      { header: "Per Day", key: "perDayPayment", width: 15 },
+      { header: "Per Hour", key: "perHourPayment", width: 15 },
+
+      // ================= DAYS =================
+      { header: "Days In Month", key: "daysInMonth", width: 15 },
+
+      { header: "Working Days", key: "workingDays", width: 15 },
+      { header: "Non Working Paid", key: "nonWorkingPaidDays", width: 20 },
+      { header: "Payable Days", key: "payableDays", width: 15 },
+
+      { header: "Present", key: "presentDays", width: 12 },
+      { header: "Leave", key: "leaveDays", width: 12 },
+      { header: "Absent", key: "absentDays", width: 12 },
+      { header: "Sunday", key: "sundayDays", width: 12 },
+      { header: "Holiday", key: "holidayDays", width: 12 },
+
+      // ================= SALARY BREAKDOWN =================
+      { header: "Attendance Salary", key: "attendanceSalary", width: 20 },
+      { header: "Food", key: "food", width: 12 },
+      { header: "Stay", key: "stay", width: 12 },
+      { header: "OT", key: "ot", width: 12 },
+      { header: "Advance", key: "advance", width: 12 },
+
       { header: "Net Payable", key: "netPayable", width: 15 },
     ];
 
-    payrolls.forEach(p => worksheet.addRow(p));
-    worksheet.getRow(1).font = { bold: true };
+    let totalNetPayable = 0;
 
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Disposition", `attachment; filename=Payroll-${formattedMonth}.xlsx`);
+    for (const emp of employees) {
+      const payroll = payrollMap.get(emp.empId) || {};
+
+      const present = Number(payroll.presentDays || 0);
+      const leave = Number(payroll.leaveDays || 0);
+      const absent = Number(payroll.absentDays || 0);
+      const sunday = Number(payroll.sundayDays || 0);
+      const holiday = Number(payroll.holidayDays || 0);
+
+      const workingDays = present + leave;
+      const nonWorkingPaidDays = sunday + holiday;
+      const payableDays = present + leave + sunday + holiday;
+
+      const netPayable = Number(payroll.netPayable || 0);
+      totalNetPayable += netPayable;
+
+      worksheet.addRow({
+        // EMPLOYEE
+        empId: emp.empId,
+        name: emp.name,
+        designation: payroll.designation || "",
+        company: payroll.companyName || "",
+
+        // BANK (FIXED BACK)
+        bankName: payroll.bankName || "",
+        accountNumber: payroll.accountNumber || "",
+        ifsc: payroll.ifscCode || "",
+
+        // SALARY
+        salary: payroll.salary || 0,
+        perDayPayment: payroll.dailySalary || 0,
+        perHourPayment: payroll.hourlyRate || 0,
+
+        // DAYS
+        daysInMonth: payroll.daysInMonth || 0,
+
+        workingDays,
+        nonWorkingPaidDays,
+        payableDays,
+
+        presentDays: present,
+        leaveDays: leave,
+        absentDays: absent,
+        sundayDays: sunday,
+        holidayDays: holiday,
+
+        // SALARY BREAKDOWN
+        attendanceSalary: payroll.attendanceSalary || 0,
+        food: payroll.food || 0,
+        stay: payroll.stay || 0,
+        ot: payroll.overtimeAmount || 0,
+        advance: payroll.advance || 0,
+
+        netPayable,
+      });
+    }
+
+    // HEADER STYLE
+    const headerRow = worksheet.getRow(1);
+    headerRow.font = { bold: true, color: { argb: "FFFFFF" } };
+    headerRow.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "1F4E78" },
+    };
+    headerRow.alignment = {
+      vertical: "middle",
+      horizontal: "center",
+    };
+
+    worksheet.views = [{ state: "frozen", ySplit: 1 }];
+    worksheet.autoFilter = {
+      from: "A1",
+      to: "W1",
+    };
+
+    // TOTAL ROW
+    const totalRow = worksheet.addRow({
+      name: "TOTAL",
+      netPayable: totalNetPayable,
+    });
+
+    totalRow.font = { bold: true };
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename=Payroll-${formattedMonth}.xlsx`
+    );
 
     await workbook.xlsx.write(res);
     res.end();
-  } catch (err) {
-    console.error("Payroll download error:", err);
-    res.status(500).json({ message: "Error generating payroll", error: err.message });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: "Failed to generate payroll",
+      error: error.message,
+    });
   }
 });
 
@@ -159,131 +358,283 @@ router.get("/download/:month", async (req, res) => {
 router.post("/create-aproll/:empId", async (req, res) => {
   try {
     const empId = req.params.empId;
+
     const employee = await Employee.findOne({ empId });
-    if (!employee) return res.status(404).json({ message: `Employee ${empId} not found` });
+    if (!employee) return res.status(404).json({ message: "Employee not found" });
 
     const profile = await getProfileByEmpId(empId);
-    if (!profile) return res.status(404).json({ message: `Profile not found for ${empId}` });
+    if (!profile) return res.status(404).json({ message: "Profile not found" });
 
-    const bankName = profile.userAccount?.bank_name || "";
-    const accountNumber = profile.userAccount?.account_number || "";
-    const ifscCode = profile.userAccount?.Ifsc_code || "";
-    const designation = profile.Des || "";
-    const companyName = profile.Company_Name || "";
-    const salary = profile.slry;
+    const salary = Number(profile.slry || 0);
 
-    let { month, advance = 0, food = 0 } = req.body;
-    if (!month || !salary) {
-      return res.status(400).json({ message: "Month and salary are required" });
+    let {
+      month,
+      advance = 0,
+      food = 0,
+      stay = 0,
+      overtimeHours = 0,
+    } = req.body;
+
+    if (!month) {
+      return res.status(400).json({ message: "Month required" });
     }
 
-    let year, monthNumber;
-    if (/^\d{4}-\d{2}$/.test(month)) {
-      [year, monthNumber] = month.split("-");
-      monthNumber = parseInt(monthNumber, 10);
-    } else {
-      const parts = month.split(/[- ]/);
-      if (parts.length !== 2) return res.status(400).json({ message: "Invalid month format" });
-      const [mon, yr] = parts;
-      year = yr;
-      monthNumber = monthNames.findIndex(m => m.toLowerCase().startsWith(mon.toLowerCase())) + 1;
-      if (monthNumber === 0) return res.status(400).json({ message: "Invalid month name" });
-    }
+    let [year, monthNumber] = month.split("-");
+    year = Number(year);
+    monthNumber = Number(monthNumber);
 
-    const prefix = `${year}-${monthNumber.toString().padStart(2, "0")}`;
+    const prefix = `${year}-${String(monthNumber).padStart(2, "0")}`;
+
     const summary = await MonthlySummary.findOne({ empId, month: prefix });
-    if (!summary) {
-      return res.status(404).json({ message: `No monthly summary found for ${empId} in ${prefix}` });
+    if (!summary) return res.status(404).json({ message: "Attendance not found" });
+
+    const daysInMonth = new Date(year, monthNumber, 0).getDate();
+
+    const presentDays = Number(summary.present || 0);
+    const absentDays = Number(summary.absent || 0);
+    const leaveDays = Number(summary.leave || 0);
+
+    // =========================
+    // SUNDAY CALCULATION
+    // =========================
+    let sundayDays = 0;
+    for (let i = 1; i <= daysInMonth; i++) {
+      const d = new Date(year, monthNumber - 1, i);
+      if (d.getDay() === 0) sundayDays++;
     }
 
-    const startDate = new Date(`${year}-${monthNumber.toString().padStart(2, "0")}-01`);
-    const endDate = new Date(year, monthNumber, 0);
-    const holidays = await Holiday.find({ date: { $gte: startDate, $lte: endDate } });
-    const holidayDates = new Set(holidays.map(h => h.date.toISOString().split("T")[0]));
+    // =========================
+    // HOLIDAY FROM DB
+    // =========================
+    const holidayDays = await Holiday.countDocuments({ month: prefix });
 
-    let totalOfficeDays = 0;
-    for (let day = 1; day <= endDate.getDate(); day++) {
-      const date = new Date(year, monthNumber - 1, day);
-      const isSunday = date.getDay() === 0;
-      const dateStr = date.toISOString().split("T")[0];
-      const isHoliday = holidayDates.has(dateStr);
-      if (!isSunday && !isHoliday) {
-        totalOfficeDays++;
-      }
-    }
+    // =========================
+    // FIX FUNCTION
+    // =========================
+    const fix = (n) => Number(Number(n).toFixed(2));
 
-    const presentDays = summary.present || 0;
-    const leaveDays = summary.leave || 0;
-    const absentDays = summary.absent || 0;
+    // =========================
+    // SALARY CALCULATION
+    // =========================
+    const dailySalary = fix(salary / daysInMonth);
+    const hourlyRate = fix(dailySalary / 8);
 
-    const perDayCost = salary / totalOfficeDays;
-    const fullPaidDays = presentDays + leaveDays;
-    const payableDays = fullPaidDays;
-    const payableForDays = perDayCost * payableDays;
-    const netPayable = payableForDays - (advance + food);
+    const attendanceSalary = fix(presentDays * dailySalary);
 
-    const existing = await Payroll.findOne({ empId, month: prefix });
-    if (existing) {
-      return res.status(400).json({ message: `Payroll already exists for ${empId} in ${prefix}` });
-    }
+    const sundayHolidaySalary = fix(
+      (sundayDays + holidayDays) * dailySalary
+    );
 
+    const foodAmount = fix(Number(food) * presentDays);
+
+    const stayAmount = fix(Number(stay || 0));
+
+    const overtimeAmount = fix(
+      Number(overtimeHours || 0) * hourlyRate
+    );
+
+    const grossSalary = fix(
+      attendanceSalary +
+      sundayHolidaySalary +
+      foodAmount +
+      stayAmount +
+      overtimeAmount
+    );
+
+    const netPayable = fix(grossSalary - Number(advance || 0));
+
+    // =========================
+    // DAYS LOGIC (FINAL FIX)
+    // =========================
+
+    const workingDays = presentDays + leaveDays;
+
+    const nonWorkingPaidDays = sundayDays + holidayDays;
+
+    const payableDays =
+      presentDays + leaveDays + sundayDays + holidayDays;
+
+    const totalOfficeDays = daysInMonth - sundayDays - holidayDays;
+
+    const bankName = profile?.userAccount?.bank_name || "";
+const accountNumber = profile?.userAccount?.account_number || "";
+const ifscCode = profile?.userAccount?.Ifsc_code || "";
+
+    // =========================
+    // SAVE PAYROLL
+    // =========================
     const payroll = new Payroll({
       empId,
       month: prefix,
-      totalOfficeDays,
-      presentDays,
-      leaveDays,
-      absentDays,
+
       salary,
-      perDayCost,
+      daysInMonth,
+
+      dailySalary,
+      hourlyRate,
+
+      totalOfficeDays,
+
+      presentDays,
+      absentDays,
+      leaveDays,
+
+      holidayDays,
+      sundayDays,
+
+      workingDays,
+      nonWorkingPaidDays,
+      payableDays,   // ✅ FINAL FIX ADDED
+
+      attendanceSalary,
+      sundayHolidaySalary,
+
+      food: foodAmount,
+      stay: stayAmount,
+
+      overtimeHours,
+      overtimeAmount,
+
       advance,
-      food,
+
+      grossSalary,
       netPayable,
-      designation,
-      companyName,
-      bankDetails: profile.userAccount,
+       bankName,
+  accountNumber,
+  ifscCode,
     });
 
     await payroll.save();
-    res.status(201).json({ message: "Payroll created successfully", payroll });
+
+    return res.status(201).json({
+      message: "Payroll created successfully",
+      payroll,
+    });
+
   } catch (error) {
-    console.error("Payroll error:", error);
-    res.status(500).json({ message: "Failed to create payroll", error: error.message });
+    return res.status(500).json({
+      message: "Failed to create payroll",
+      error: error.message,
+    });
   }
 });
 
 // ================= Get Payroll by empId ===========================
 router.get("/payroll/:empId", async (req, res) => {
   try {
-    const payrolls = await Payroll.find({ empId: req.params.empId });
-    res.json(payrolls);
+    const { empId } = req.params;
+
+    const payrolls = await Payroll.find({ empId })
+      .sort({ month: -1 })
+      .lean();
+
+    if (!payrolls.length) {
+      return res.status(404).json({
+        success: false,
+        message: `No payroll found for ${empId}`,
+      });
+    }
+
+    const totalNetPayable = payrolls.reduce(
+      (sum, item) => sum + (item.netPayable || 0),
+      0
+    );
+
+    const totalGrossSalary = payrolls.reduce(
+      (sum, item) => sum + (item.grossSalary || 0),
+      0
+    );
+
+    const totalOvertime = payrolls.reduce(
+      (sum, item) => sum + (item.overtimeAmount || 0),
+      0
+    );
+
+    return res.status(200).json({
+      success: true,
+      employee: empId,
+
+      summary: {
+        totalPayrolls: payrolls.length,
+        totalGrossSalary: Number(
+          totalGrossSalary.toFixed(2)
+        ),
+        totalOvertime: Number(
+          totalOvertime.toFixed(2)
+        ),
+        totalNetPayable: Number(
+          totalNetPayable.toFixed(2)
+        ),
+      },
+
+      payrolls,
+    });
   } catch (error) {
-    res.status(500).json({ message: "Error fetching payroll", error });
+    console.error("Payroll Fetch Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Error fetching payroll",
+      error: error.message,
+    });
   }
 });
 
 // ================= Update Payroll =================================
-router.put("/:id", async (req, res) => {
+router.put("/:id/payroll", async (req, res) => {
   try {
-    const { totalOfficeDays, presentDays, salary, advance, food } = req.body;
+    const {
+      totalOfficeDays,
+      presentDays,
+      absentDays,
+      paidLeaveDays,
+      leaveDays,
+      salary,
+      advance,
+      food,
+    } = req.body;
 
-    let perDayCost, netPayable;
-    if (salary && totalOfficeDays && presentDays !== undefined) {
+    let perDayCost = 0;
+    let netPayable = 0;
+
+    // ✅ Safe calculation
+    if (salary && totalOfficeDays) {
       perDayCost = salary / totalOfficeDays;
-      const payableForDays = perDayCost * presentDays;
-      const deductions = (advance || 0) + (food || 0);
+
+      // ✅ Total payable days logic
+      const effectiveDays =
+        (presentDays || 0) +
+        (paidLeaveDays || 0); // paid leave = paid days
+
+      const payableForDays = perDayCost * effectiveDays;
+
+      // ❌ deductions
+      const deductions =
+        (advance || 0) +
+        (food || 0);
+
       netPayable = payableForDays - deductions;
     }
 
     const updated = await Payroll.findByIdAndUpdate(
       req.params.id,
-      { ...req.body, perDayCost, netPayable },
+      {
+        ...req.body,
+        perDayCost,
+        netPayable,
+      },
       { new: true }
     );
 
-    res.json({ message: "Payroll updated", updated });
+    res.json({
+      message: "Payroll updated successfully",
+      updated,
+    });
   } catch (error) {
-    res.status(500).json({ message: "Error updating payroll", error });
+    res.status(500).json({
+      message: "Error updating payroll",
+      error: error.message,
+    });
   }
 });
 

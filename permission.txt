@@ -1,0 +1,386 @@
+# Permission Based Access Control (RBAC) Documentation
+
+# 1. Purpose
+
+Is system ka purpose hai ki har employee, TL, HR ya Admin ko sirf wahi APIs use karne di jaye jo usko assign ki gayi permissions ke according allowed hain.
+
+Flow:
+
+```
+Admin
+    │
+    ▼
+Assign Permissions
+    │
+    ▼
+MongoDB (User.permissions)
+    │
+    ▼
+User Login
+    │
+    ▼
+req.user.permissions
+    │
+    ▼
+checkAccess()
+    │
+    ├── Allowed → API Execute
+    └── Denied → 403
+```
+
+---
+
+# 2. util/permissions.js
+
+Ye file sirf master list hai.
+
+Iska matlab:
+
+"Is role ko maximum kaunsi permissions di ja sakti hain."
+
+Example:
+
+```js
+module.exports = {
+
+EMPLOYEE:[
+"attendance.mark",
+"attendance.view",
+"leave.apply",
+"leave.view"
+],
+
+HR_ADMIN:[
+"leave.approve",
+"leave.reject",
+"employee.create"
+]
+
+}
+```
+
+Is file me user ki actual permissions store nahi hoti.
+
+---
+
+# 3. User Model
+
+User document me:
+
+```js
+permissions:{
+type:[String],
+default:[]
+}
+```
+
+Example:
+
+```json
+{
+"employeeCode":"EMP001",
+"role":"HR_ADMIN",
+
+"permissions":[
+"leave.approve",
+"employee.create"
+]
+}
+```
+
+Ye actual active permissions hain.
+
+---
+
+# 4. Get Available Permissions API
+
+```
+GET /api/permissions/:role
+```
+
+Example
+
+```
+GET /api/permissions/HR_ADMIN
+```
+
+Response
+
+```json
+{
+"availablePermissions":[
+"leave.approve",
+"leave.reject",
+"employee.create"
+]
+}
+```
+
+Frontend isi response se checkbox banayega.
+
+---
+
+# 5. Assign Permissions API
+
+```
+PUT /api/users/:employeeCode/permissions
+```
+
+Body
+
+```json
+{
+"permissions":[
+"leave.approve",
+"employee.create"
+]
+}
+```
+
+Ye permissions DB me save hongi.
+
+---
+
+# 6. Get Assigned Permissions API
+
+```
+GET /api/users/:employeeCode/permissions
+```
+
+Response
+
+```json
+{
+"permissions":[
+"leave.approve",
+"employee.create"
+]
+}
+```
+
+Ye sirf wahi permissions return karega jo actually assign hui hain.
+
+---
+
+# 7. checkAccess()
+
+Example:
+
+```js
+checkAccess("leave.approve")
+```
+
+Middleware internally:
+
+```js
+const permissions=req.user.permissions || [];
+
+if(
+permissions.includes("leave.approve")
+){
+
+next();
+
+}else{
+
+return 403;
+
+}
+```
+
+---
+
+# 8. Route Usage
+
+Example:
+
+```js
+router.patch(
+
+"/:id/approve",
+
+protect,
+
+checkAccess("leave.approve"),
+
+approveLeave
+
+);
+```
+
+Agar user ke paas:
+
+```
+leave.approve
+```
+
+hai
+
+✅ API chalegi
+
+warna
+
+❌ 403 Permission Denied
+
+---
+
+# 9. Multiple Permissions (OR)
+
+```js
+checkAccess(
+"leave.approve",
+"leave.manage"
+)
+```
+
+Matlab:
+
+Agar user ke paas inme se koi ek permission hai to API allow hogi.
+
+---
+
+# 10. Multiple Permissions (AND)
+
+Agar future me dono permissions mandatory karni ho:
+
+```
+leave.approve
+
+AND
+
+leave.view
+```
+
+to middleware me `every()` logic use kar sakte hain.
+
+---
+
+# 11. New Feature Add Karne Ka Process
+
+Step-1
+
+Master permission add karo
+
+Example
+
+```
+salary.view
+```
+
+---
+
+Step-2
+
+Role ki available permissions me add karo
+
+Example
+
+```
+HR_ADMIN
+
+↓
+
+salary.view
+```
+
+---
+
+Step-3
+
+Frontend checkbox automatically is permission ko dikha sakta hai.
+
+---
+
+Step-4
+
+Assign API se permission save karo.
+
+---
+
+Step-5
+
+Route me middleware lagao
+
+```js
+checkAccess(
+"salary.view"
+)
+```
+
+Bas.
+
+---
+
+# 12. Best Practice
+
+Har API ka ek unique permission key hona chahiye.
+
+Example:
+
+```
+employee.create
+
+employee.edit
+
+employee.delete
+
+attendance.mark
+
+attendance.view
+
+attendance.edit
+
+leave.apply
+
+leave.view
+
+leave.approve
+
+leave.reject
+
+task.create
+
+task.assign
+
+task.edit
+
+reports.view
+
+reports.export
+```
+
+Kabhi bhi API name directly compare mat karo.
+
+Hamesha permission key compare karo.
+
+---
+
+# 13. Final Rule
+
+```
+Role
+      │
+      ▼
+Available Permissions
+      │
+      ▼
+Frontend Checkbox
+      │
+      ▼
+Assign API
+      │
+      ▼
+MongoDB
+      │
+      ▼
+Login
+      │
+      ▼
+req.user.permissions
+      │
+      ▼
+checkAccess()
+      │
+      ▼
+Allow / Deny
+```
