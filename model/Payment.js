@@ -14,6 +14,7 @@ const paymentSchema = new mongoose.Schema(
         required:true
     },
 
+    orderId: {type: mongoose.Schema.Types.ObjectId, ref: "Order"},
     amount:{
         type:Number,
         required:true
@@ -47,6 +48,7 @@ const paymentSchema = new mongoose.Schema(
     timestamps:true
 });
 
+paymentSchema.index({orderId:1}, {unique:true, partialFilterExpression:{orderId:{$type:"objectId"}}});
 module.exports =
 mongoose.model(
     "Payment",

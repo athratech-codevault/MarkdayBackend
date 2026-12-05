@@ -3,7 +3,7 @@ const Company = require("../model/Company");
 
 const attachSubscription = async (req, res, next) => {
   try {
-    const companyId = req.user.companyId;
+    const companyId = req.user?.companyId;
 
     if (!companyId) {
       return res.status(400).json({
@@ -15,10 +15,11 @@ const attachSubscription = async (req, res, next) => {
     // Active subscription
     const subscription = await Subscription.findOne({
       companyId,
-      status: "active",
-    }).populate("planId");
+      status: { $in: ["active", "expiring"] },
+      paymentStatus: "paid",
+    }).sort({endDate:-1}).populate("planId");
 
-    if (!subscription) {
+    if (!subscription || !subscription.planId) {
       return res.status(403).json({
         success: false,
         message: "No active subscription found. Please renew your plan.",
@@ -44,12 +45,10 @@ const attachSubscription = async (req, res, next) => {
 
     // Auto suspend if grace period is over
     if (today >= suspendDate) {
-      subscription.status = "expired";
-      await subscription.save();
-
-      await Company.findByIdAndUpdate(companyId, {
-        subscriptionStatus: "expired",
-      });
+      await Subscription.updateOne({_id:subscription._id,status:{$in:["active","expiring"]},endDate:subscription.endDate},{$set:{status:"expired"}});
+      if (!(await Subscription.exists({companyId,status:{$in:["active","expiring"]},paymentStatus:"paid",endDate:{$gte:today}}))) {
+        await Company.updateOne({_id:companyId,subscriptionEnd:{$lte:subscription.endDate}},{$set:{subscriptionStatus:"expired"}});
+      }
 
       return res.status(403).json({
         success: false,
@@ -75,7 +74,7 @@ const attachSubscription = async (req, res, next) => {
 
     return res.status(500).json({
       success: false,
-      message: err.message,
+      message: "Subscription lookup failed",
     });
   }
 };

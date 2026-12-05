@@ -19,128 +19,60 @@ const {  loginLimiter,
 /* =====================================================
    🏢 CREATE COMPANY (AUTO FREE PLAN)
 ===================================================== */
-router.post("/company/create", async (req, res) => {
+const mongoose = require("mongoose");
+const Notification = require("../model/Notification");
+const crypto = require("crypto");
+const Feature = require("../model/FeatureCollection.JS");
+const { authorize } = require("../middleware/auth");
+const billingAdmin = [protect, authorize("admin", "hr_admin")];
+const safeUser = user => { const obj = user.toObject(); delete obj.password; return obj; };
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const text = value => typeof value === "string" ? value.trim() : "";
+const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+const endFor = (start, cycle) => { const end = new Date(start); const day = end.getUTCDate(); end.setUTCDate(1); end.setUTCMonth(end.getUTCMonth() + (cycle === "yearly" ? 12 : 1)); const last = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth()+1, 0)).getUTCDate(); end.setUTCDate(Math.min(day,last)); return end; };
+async function register(req,res) {
+  let session;
   try {
-    const { companyName, email, phone } = req.body;
-
-    if (!companyName) {
-      return res.status(400).json({
-        success: false,
-        message: "Company name is required",
-      });
-    }
-
-    const companyCode =
-      companyName.substring(0, 3).toUpperCase() +
-      Math.floor(100 + Math.random() * 900);
-
-    const company = await Company.create({
-      companyCode,
-      companyName,
-      email,
-      phone,
-      status: "active",
-
-      // ✅ FIX: clearly mark free subscription
-      subscriptionStatus: "active",
-      planType: "FREE"
+    const b = req.body;
+    const companyName = text(b.companyName), email = text(b.email).toLowerCase(), phone = text(b.phone);
+    const purchaserName = text(b.purchaserName) || companyName + " HR Admin";
+    const purchaserEmail = text(b.purchaserEmail || email).toLowerCase();
+    const password = b.password, billingCycle = b.billingCycle || "monthly";
+    const hrMode = b.hrMode || "self";
+    if (!companyName || !validEmail(email) || !validEmail(purchaserEmail) || !/^\+?[0-9]{10,15}$/.test(phone)) throw fail(400,"Valid company name, email and phone required");
+    if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72 || !/[A-Z]/.test(password) || !/[0-9\W]/.test(password)) throw fail(400,"Password does not meet requirements");
+    if (b.confirmPassword !== undefined && password !== b.confirmPassword) throw fail(400,"Passwords do not match");
+    if (!["monthly","yearly"].includes(billingCycle) || !["self","separate"].includes(hrMode)) throw fail(400,"Invalid billing cycle or HR mode");
+    if (b.accepted !== true && b.accepted !== "true") throw fail(400,"Accept terms before registration");
+    if (hrMode === "separate" && (!text(b.hrName) || !validEmail(text(b.hrEmail)) || text(b.hrEmail).toLowerCase() === purchaserEmail)) throw fail(400,"Separate HR name and distinct email required");
+    const hash = await bcrypt.hash(password,12);
+    session = await mongoose.startSession();
+    let result;
+    await session.withTransaction(async () => {
+      const plan = await Plan.findOne(req.path === "/company/create" ? {name:"Free",status:"active"} : {_id:b.planId,status:"active"}).session(session);
+      if (!plan) throw fail(404,"Active plan not found");
+      if (/^(custom|enterprise|customer)$/i.test(plan.name)) throw fail(400,"Contact sales for this plan");
+      const amount = billingCycle === "yearly" ? plan.yearlyPrice : plan.monthlyPrice;
+      if (!Number.isFinite(amount) || amount < 0) throw fail(400,"Invalid plan price");
+      const free = amount === 0 && /^free$/i.test(plan.name);
+      if (amount === 0 && !free) throw fail(400,"Invalid online plan price");
+      const startDate = new Date(), endDate = endFor(startDate,billingCycle);
+      if (free) endDate.setTime(startDate.getTime()+15*86400000);
+      if (await User.exists({$or:[{email:purchaserEmail},{phone}]}).session(session)) throw fail(409,"Account already exists");
+      const [company] = await Company.create([{companyCode:companyName.slice(0,3).toUpperCase()+crypto.randomBytes(5).toString("hex"),companyName,email,phone,website:text(b.website),address:text(b.address),logo:req.file?.path || "",billingAddress:typeof b.billingAddress === "object" ? b.billingAddress : undefined,purchaserName,purchaserEmail,purchaserRole:text(b.purchaserRole),hrMode,hrName:text(b.hrName),hrEmail:text(b.hrEmail),hrPhone:text(b.hrPhone),termsAcceptedAt:startDate,subscriptionStatus:free?"active":"pending",subscriptionStart:startDate,subscriptionEnd:endDate,planType:plan.name}],{session});
+      const [department] = await Department.create([{companyId:company._id,name:"Human Resources",type:"HR",email}],{session});
+      await SystemSetting.create([{companyId:company._id}],{session});
+      const [subscription] = await Subscription.create([{companyId:company._id,planId:plan._id,billingCycle,amount,startDate,endDate,status:free?"active":"pending",paymentStatus:free?"paid":"pending",source:free?"FREE_TRIAL":"SIGNUP"}],{session});
+      const [owner] = await User.create([{companyId:company._id,empId:"HR"+crypto.randomBytes(8).toString("hex").toUpperCase(),name:purchaserName,email:purchaserEmail,phone,password:hash,role:hrMode==="self"?"hr_admin":"admin",department:department._id,hireDate:startDate}],{session});
+      company.ownerId=owner._id; await company.save({session});
+      result={success:true,message:req.path === "/company/create" ? "Company created with FREE plan successfully" : "Company registered successfully with selected plan",company,subscription,plan,purchaser:safeUser(owner),hrAdmin:hrMode==="self"?safeUser(owner):null,hrInvitationPending:hrMode==="separate",paymentRequired:!free,department:{...department.toObject(),id:department.id}};
     });
-
-    const freePlan = await Plan.findOne({ name: "Free" });
-
-    if (!freePlan) {
-      return res.status(500).json({
-        success: false,
-        message: "Free plan not found",
-      });
-    }
-
-    const hrDepartment = await Department.create({
-      companyId: company._id,
-      name: "Human Resources",
-      type: "HR",
-      email: email || "",
-    });
-
-    await SystemSetting.create({
-      companyId: company._id,
-    });
-
-    const startDate = new Date();
-    const endDate = new Date();
-    endDate.setDate(endDate.getDate() + 15);
-
-    const subscription = await Subscription.create({
-      companyId: company._id,
-      planId: freePlan._id,
-      billingCycle: "monthly",
-      amount: 0,
-      startDate,
-      endDate,
-
-      // ✅ FIX: keep free clean
-      status: "active",
-      paymentStatus: "paid",
-      source: "FREE_SIGNUP"
-    });
-
-    const hashedPassword = await bcrypt.hash("123456", 10);
-
-    const hrAdmin = await User.create({
-      companyId: company._id,
-      empId: "HR" + Math.floor(1000 + Math.random() * 9000),
-      name: `${companyName} HR Admin`,
-      email: email || `${companyCode.toLowerCase()}@hradmin.com`,
-      phone: phone || ("9" + Math.floor(100000000 + Math.random() * 900000000)),
-      password: hashedPassword,
-      role: "hr_admin",
-      department: hrDepartment._id,
-      hireDate: new Date(),
-      gender: "",
-      dob: "",
-      shift: "General",
-    });
-
-    company.ownerId = hrAdmin._id;
-    await company.save();
-
-    return res.status(201).json({
-      success: true,
-      message: "Company created with FREE plan successfully",
-      company,
-      subscription,
-      department: {
-        id: hrDepartment._id,
-        name: hrDepartment.name,
-        type: hrDepartment.type,
-      },
-      hrAdmin: {
-        id: hrAdmin._id,
-        empId: hrAdmin.empId,
-        email: hrAdmin.email,
-        password: "123456",
-      },
-    });
-
-  } catch (err) {
-    console.error("Company Create Error:", err);
-
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-});
-
-
-
-
-
-/* =====================================================
-   💳 UPGRADE / SUBSCRIPTION CREATE
-===================================================== */
-
-
+    return res.status(201).json(result);
+  } catch(err) { return res.status(err.status || (err.code===11000?409:err.name==="CastError"?400:500)).json({success:false,message:err.status?err.message:err.code===11000?"Account already exists":err.name==="CastError"?"Invalid identifier":"Registration failed"}); }
+  finally { if(session) await session.endSession(); }
+}
+router.post("/company/create", registerLimiter, upload.single("logo"), register);
+router.post("/auth/register", registerLimiter, upload.single("logo"), register);
 router.post("/subscription/create",protect,idempotency, async (req, res) => {
   try {
     const {
@@ -157,8 +89,10 @@ router.post("/subscription/create",protect,idempotency, async (req, res) => {
       });
     }
 
-    const company = await Company.findById(companyId);
-    const plan = await Plan.findById(planId);
+    if (String(req.companyId) !== String(companyId)) return res.status(403).json({success:false,message:"Access denied"});
+    if (!["monthly","yearly"].includes(billingCycle)) return res.status(400).json({success:false,message:"Invalid billing cycle"});
+    const company = await Company.findOne({_id:companyId,ownerId:req.userId,status:"active"});
+    const plan = await Plan.findOne({_id:planId,status:"active"});
 
     if (!company || !plan) {
       return res.status(404).json({
@@ -167,18 +101,15 @@ router.post("/subscription/create",protect,idempotency, async (req, res) => {
       });
     }
 
-    // Development => auto paid
-    // Production => webhook should call with paymentStatus="paid"
-    const finalPaymentStatus =
-      process.env.NODE_ENV === "development"
-        ? "paid"
-        : paymentStatus || "pending";
+    // Payment activation is exclusively handled by verified billing reconciliation.
+    const finalPaymentStatus = "pending";
 
     const amount =
       billingCycle === "yearly"
         ? plan.yearlyPrice
         : plan.monthlyPrice;
 
+    if (!Number.isFinite(amount) || amount <= 0 || /^(custom|enterprise|customer)$/i.test(plan.name)) return res.status(400).json({success:false,message:"Select an eligible paid plan"});
     const startDate = new Date();
     const endDate = new Date(startDate);
 
@@ -243,19 +174,18 @@ router.post("/subscription/create",protect,idempotency, async (req, res) => {
         subscriptionEnd: endDate,
         planType: plan.name,
       });
-    } else {
-      await Company.findByIdAndUpdate(companyId, {
-        subscriptionStatus: "pending",
-      });
+    } else if (!(await Subscription.exists({companyId,status:{$in:["active","expiring"]},paymentStatus:"paid"}))) {
+      await Company.findByIdAndUpdate(companyId, {subscriptionStatus:"pending"});
     }
 
+    try {
     const admins = await User.find({
       companyId,
-      role: "ADMIN",
+      role: {$in:["admin","hr_admin"]},
     });
 
     for (const admin of admins) {
-      await createNotification({
+      await Notification.create({
         title:
           finalPaymentStatus === "paid"
             ? "Subscription Activated 🎉"
@@ -272,9 +202,11 @@ router.post("/subscription/create",protect,idempotency, async (req, res) => {
             : "INFO",
 
         userId: admin._id,
+        role: admin.role === "admin" ? "admin" : "hr",
       });
     }
 
+    } catch (notificationError) { console.error("Subscription notification failed", notificationError.name); }
     return res.status(201).json({
       success: true,
       subscription,
@@ -290,137 +222,11 @@ router.post("/subscription/create",protect,idempotency, async (req, res) => {
     });
   }
 });
-// use this api as 
-router.post("/auth/register", registerLimiter,upload.single("logo"), async (req, res) => {
-  try {
-    const {
-      companyName,
-      email,
-      phone,
-      website,
-      billingAddress,
-      password,
-      planId
-    } = req.body;
 
-    // 🔥 logo from Cloudinary
-    const logoUrl = req.file ? req.file.path : "";
-
-    // 1. Validation
-    if (!companyName || !planId) {
-      return res.status(400).json({
-        success: false,
-        message: "Company name and plan are required",
-      });
-    }
-
-    // 2. Find Plan
-    const plan = await Plan.findById(planId);
-    if (!plan) {
-      return res.status(404).json({
-        success: false,
-        message: "Plan not found",
-      });
-    }
-
-    // 3. Company Code
-    const companyCode =
-      companyName.substring(0, 3).toUpperCase() +
-      Math.floor(100 + Math.random() * 900);
-
-    // 4. Create Company (CLOUDINARY LOGO USED HERE)
-    const company = await Company.create({
-      companyCode,
-      companyName,
-      email,
-      phone,
-      website,
-
-      logo: logoUrl, // ✅ CLOUDINARY URL
-
-      billingAddress: {
-        country: billingAddress?.country || "",
-        state: billingAddress?.state || "",
-        city: billingAddress?.city || "",
-        postalCode: billingAddress?.postalCode || "",
-      },
-
-      status: "active",
-      subscriptionStatus: "pending",
-      planType: plan.name,
-    });
-
-    // 5. HR Department
-    const hrDepartment = await Department.create({
-      companyId: company._id,
-      name: "Human Resources",
-      type: "HR",
-      email: email || "",
-    });
-
-    // 6. System Settings
-    await SystemSetting.create({
-      companyId: company._id,
-    });
-
-    // 7. Subscription (PENDING)
-    const startDate = new Date();
-
-    const subscription = await Subscription.create({
-      companyId: company._id,
-      planId: plan._id,
-      billingCycle: "monthly",
-      amount: plan.monthlyPrice || 0,
-      startDate,
-      status: "pending",
-      paymentStatus: "pending",
-      source: "SIGNUP"
-    });
-
-    // 8. HR Admin Create
-    const hashedPassword = await bcrypt.hash(password || "123456", 10);
-
-    const hrAdmin = await User.create({
-      companyId: company._id,
-      empId: "HR" + Math.floor(1000 + Math.random() * 9000),
-      name: `${companyName} HR Admin`,
-      email: email || `${companyCode.toLowerCase()}@hradmin.com`,
-      phone:
-        phone ||
-        ("9" + Math.floor(100000000 + Math.random() * 900000000)),
-      password: hashedPassword,
-      role: "hr_admin",
-      department: hrDepartment._id,
-      hireDate: new Date(),
-    });
-
-    // 9. Set Owner
-    company.ownerId = hrAdmin._id;
-    await company.save();
-
-    // 10. RESPONSE
-    return res.status(201).json({
-      success: true,
-      message: "Company registered successfully with selected plan",
-      company,
-      subscription,
-      hrAdmin,
-      plan
-    });
-
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-});
-
-
-router.post("/invoice/check-overdue", async (req, res) => {
+router.post("/invoice/check-overdue", ...billingAdmin, async (req, res) => {
   try {
     const invoices = await Invoice.find({
-      paymentStatus: "pending",
+      paymentStatus: "pending", companyId:req.companyId,
     });
 
     for (const invoice of invoices) {
@@ -459,6 +265,7 @@ router.post("/invoice/check-overdue", async (req, res) => {
    🏢 GET COMPANY DETAILS
 ===================================================== */
 router.get("/company/:id", protect, async (req, res) => {
+  if(String(req.companyId)!==req.params.id) return res.sendStatus(403);
   try {
     const company = await Company.findById(req.params.id);
 
@@ -488,7 +295,7 @@ router.get("/company/:id", protect, async (req, res) => {
 
 router.get("/plans", async (req, res) => {
   try {
-    const plans = await Plan.find();
+    const plans = await Plan.find({status:"active"});
 
     res.json({
       success: true,
@@ -502,9 +309,9 @@ router.get("/plans", async (req, res) => {
 });
 
 
-router.get("/companies", async (req, res) => {
+router.get("/companies", ...billingAdmin, async (req, res) => {
   try {
-    const companies = await Company.find();
+    const companies = await Company.find({_id:req.companyId});
 
     res.json({
       success: true,
@@ -521,6 +328,7 @@ router.get("/companies", async (req, res) => {
 router.post("/pricing/calculate", async (req, res) => {
   try {
     const { employeeCount, features } = req.body;
+    if (!Number.isInteger(employeeCount) || employeeCount < 1 || !Array.isArray(features) || features.some(x=>typeof x!=="string")) return res.status(400).json({success:false,message:"Invalid pricing input"});
 
     const selectedFeatures = await Feature.find({
       key: { $in: features },
@@ -561,7 +369,8 @@ router.post("/pricing/calculate", async (req, res) => {
   }
 });
 
-router.get("/invoice/company/:companyId",async(req,res)=>{
+router.get("/invoice/company/:companyId",...billingAdmin,async(req,res)=>{
+if(String(req.companyId)!==req.params.companyId) return res.sendStatus(403);
 
 try{
 
@@ -594,9 +403,9 @@ message:err.message
 });
 
 
-router.get("/invoice/:id", async (req, res) => {
+router.get("/invoice/:id", ...billingAdmin, async (req, res) => {
   try {
-    const invoice = await Invoice.findById(req.params.id)
+    const invoice = await Invoice.findOne({_id:req.params.id,companyId:req.companyId})
       .populate("companyId")
       .populate("subscriptionId");
 

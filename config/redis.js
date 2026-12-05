@@ -1,15 +1,29 @@
+
 const { Redis } = require("@upstash/redis");
 
+const redisUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
+const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+
+if (!redisUrl || !redisToken) {
+  throw new Error(
+    "Missing UPSTASH_REDIS_REST_URL or UPSTASH_REDIS_REST_TOKEN"
+  );
+}
+
 const redisClient = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN,
+  url: redisUrl,
+  token: redisToken,
 });
 
 const connectRedis = async () => {
   try {
-    await redisClient.set("system:health", "OK", {
+    const result = await redisClient.set("system:health", "OK", {
       ex: 60,
     });
+
+    if (result !== "OK") {
+      throw new Error("Unexpected Redis health-check response");
+    }
 
     console.log("✅ Redis connected successfully");
   } catch (error) {

@@ -4,15 +4,20 @@ router = express.Router();
 const User = require('../model/user');
 const bcrypt = require('bcrypt');
 const jwt = require("jsonwebtoken");
+const Company = require("../model/Company");
+const safeUser = u => { const obj = u.toObject(); delete obj.password; return obj; };
+const companyAllowed = u => Company.exists({_id:u.companyId,status:"active",isDeleted:{$ne:true}});
 const Department = require("../model/Department");
 
-const { protect } = require("../middleware/auth");
-const checkEmployeeLimit = require("../middleware/checkLimit"); // ⚡ NEW
+const { protect, authorize } = require("../middleware/auth");
+const checkEmployeeLimit = require("../middleware/checkLimit"); 
 const {  loginLimiter, registerLimiter}= require('../middleware/rateLimiter')
 
 router.post(
   "/admin/create-user",registerLimiter,
   protect,
+  authorize("admin", "hr_admin"),
+  require("../middleware/attachSubscription"),
   checkEmployeeLimit,
   async (req, res) => {
     try {
@@ -47,7 +52,7 @@ router.post(
         "admin",
       ];
 
-      if (!allowedRoles.includes(role)) {
+      if (!allowedRoles.includes(role) || (req.role !== "admin" && ["admin", "hr_admin"].includes(role))) {
         return res.status(400).json({
           error: "Invalid role",
         });
@@ -81,7 +86,8 @@ router.post(
         name.substring(0, 3).toUpperCase() +
         Math.floor(100 + Math.random() * 900);
 
-      const hashedPassword = await bcrypt.hash(password, 10);
+      if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72) return res.status(400).json({error:"Invalid password length"});
+      const hashedPassword = await bcrypt.hash(password, 12);
 
       const newUser = new User({
         companyId: req.user.companyId,
@@ -101,7 +107,7 @@ router.post(
         success: true,
         message: `${role} created successfully`,
         empId,
-        user: newUser,
+        user: safeUser(newUser),
       });
 
     } catch (err) {
@@ -121,7 +127,7 @@ router.post(
    📝 REGISTER (PUBLIC EMPLOYEE ENTRY)
 ===================================================== */
 
-router.post("/register-form",registerLimiter, async (req, res) => {
+router.post("/register-form",registerLimiter, protect, authorize("admin", "hr_admin"), require("../middleware/attachSubscription"), checkEmployeeLimit, async (req, res) => {
   try {
     const {
       name,
@@ -149,6 +155,7 @@ router.post("/register-form",registerLimiter, async (req, res) => {
       });
     }
 
+    if (String(companyId) !== String(req.companyId)) return res.sendStatus(403);
     // Validate Department
     const department = await Department.findOne({
       _id: departmentId,
@@ -185,7 +192,8 @@ router.post("/register-form",registerLimiter, async (req, res) => {
       name.substring(0, 3).toUpperCase() +
       Math.floor(100 + Math.random() * 900);
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72) return res.status(400).json({error:"Invalid password length"});
+      const hashedPassword = await bcrypt.hash(password, 12);
 
     const newUser = new User({
       companyId,
@@ -206,7 +214,7 @@ router.post("/register-form",registerLimiter, async (req, res) => {
       success: true,
       message: "Registered successfully",
       empId,
-      user: newUser,
+      user: safeUser(newUser),
     });
 
   } catch (err) {
@@ -228,26 +236,28 @@ router.post("/register-form",registerLimiter, async (req, res) => {
 router.post('/login',loginLimiter, async (req, res) => {
   try {
 
-    const { empId, password } = req.body;
+    const { empId, email, password } = req.body;
 
-    if (!empId || !password) {
+    if ((!empId && !email) || typeof password !== "string" || Buffer.byteLength(password) > 72) {
       return res.status(400).json({
         error: 'Please provide employee ID and password'
       });
     }
 
-    const user = await User.findOne({ empId });
+    const matches = await User.find(empId && typeof empId === "string" ? {empId} : {email: typeof email === "string" ? email.trim().toLowerCase() : ""}).limit(2);
+    const user = matches.length === 1 ? matches[0] : null;
 
     if (!user) {
-      return res.status(404).json({ error: 'User not found' });
+      return res.status(401).json({ error: 'Invalid credentials' });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
 
     if (!isMatch) {
-      return res.status(401).json({ error: 'Invalid password' });
+      return res.status(401).json({ error: 'Invalid credentials' });
     }
 
+ if (!(await companyAllowed(user))) return res.status(403).json({success:false,message:"Company unavailable"});
  const accessToken = jwt.sign(
   {
     id: user._id
@@ -335,7 +345,7 @@ router.post('/save-fcm-token', protect, async (req, res) => {
   }
 });
 
-router.post("/refresh", async (req, res) => {
+router.post("/refresh", loginLimiter, async (req, res) => {
   try {
     const { refreshToken } = req.body;
 
@@ -360,6 +370,7 @@ router.post("/refresh", async (req, res) => {
       });
     }
 
+    if (!(await companyAllowed(user))) return res.sendStatus(403);
     const accessToken = jwt.sign(
       {
         id: user._id
@@ -383,4 +394,5 @@ router.post("/refresh", async (req, res) => {
   }
 });
 
+router.use("/hr-invitations", require("./hrInvitations"));
 module.exports = router;

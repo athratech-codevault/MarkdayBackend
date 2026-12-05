@@ -41,7 +41,9 @@ app.use(cors());
 
 app.use(morgan("dev"));
 
-app.use(express.json());
+app.use(express.json({ verify(req, res, buf) {
+  if (req.originalUrl.split("?")[0] === "/api/billing/webhook") req.rawBody = Buffer.from(buf);
+} }));
 
 app.use(
   express.urlencoded({
@@ -89,6 +91,7 @@ const invoicepdf = require("./route/invoice");
 // =====================================================
 
 app.use("/api/auth", authRoutes);
+app.use("/api/billing", require("./route/billing"));
 
 app.use("/api/attendanc", attendanceRoutes);
 

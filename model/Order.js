@@ -61,6 +61,10 @@ const orderSchema = new mongoose.Schema(
       index: true,
     },
 
+    paymentSessionId: String,
+    planName: String,
+    subscriptionId: { type: mongoose.Schema.Types.ObjectId, ref: "Subscription" },
+    invoiceId: { type: mongoose.Schema.Types.ObjectId, ref: "Invoice" },
     notes: {
       type: String,
       default: "",

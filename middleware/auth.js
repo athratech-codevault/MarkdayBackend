@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const Company = require("../model/Company");
 const User = require("../model/user");
 
 exports.protect = async (req, res, next) => {
@@ -30,6 +31,7 @@ exports.protect = async (req, res, next) => {
       });
     }
 
+    if (!(await Company.exists({_id:user.companyId,status:"active",isDeleted:{$ne:true}}))) return res.status(403).json({success:false,message:"Company unavailable"});
     // 🔥 SaaS CONTEXT
     req.user = user;
     req.userId = user._id;

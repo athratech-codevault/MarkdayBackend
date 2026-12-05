@@ -89,6 +89,13 @@ const companySchema = new mongoose.Schema(
         default:false
     },
 
+    subscriptionStatus: String,
+    subscriptionStart: Date,
+    subscriptionEnd: Date,
+    planType: String,
+    billingAddress: {country:String,state:String,city:String,postalCode:String},
+    purchaserName:String,purchaserEmail:String,purchaserRole:String,
+    hrMode:String,hrName:String,hrEmail:String,hrPhone:String,termsAcceptedAt:Date,
     notes:{
         type:String,
         default:""

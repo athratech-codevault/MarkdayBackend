@@ -1,0 +1,13 @@
+middleware/attachSubscription.js: syntax PASS; original literal router paths retained (0); new paths 0
+middleware/auth.js: syntax PASS; original literal router paths retained (0); new paths 0
+middleware/upload.js: syntax PASS; original literal router paths retained (0); new paths 0
+model/Company.js: syntax PASS; original literal router paths retained (0); new paths 0
+model/HRInvitation.js: syntax PASS; original literal router paths retained (0); new paths 0
+model/Order.js: syntax PASS; original literal router paths retained (0); new paths 0
+model/Payment.js: syntax PASS; original literal router paths retained (0); new paths 0
+route/auth.js: syntax PASS; original literal router paths retained (5); new paths 0
+route/billing.js: syntax PASS; original literal router paths retained (2); new paths 1
+route/companyRoute.js: syntax PASS; original literal router paths retained (10); new paths 0
+route/hrInvitations.js: syntax PASS; original literal router paths retained (0); new paths 2
+server.js: syntax PASS; original literal router paths retained (0); new paths 0
+Static checks only; no live services or regression tests.
