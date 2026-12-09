@@ -226,11 +226,11 @@ const configuredOrigins = (
     process.env.CORS_ORIGINS || ""
 )
     .split(",")
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean);
 
 const developmentOrigins = [
-    "https://markday.athratech.com/",
+    "https://markday.athratech.com",
     "http://localhost:3000",
     "http://localhost:3001",
     "http://localhost:4173",
