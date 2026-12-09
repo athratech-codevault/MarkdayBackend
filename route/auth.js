@@ -1,3 +1,4 @@
+const {saveEmployee} = require("../services/employeeCapacity");
 const express = require('express');
 const 
 router = express.Router();
@@ -101,7 +102,7 @@ router.post(
         department: departmentId,
       });
 
-      await newUser.save();
+      await saveEmployee(newUser);
 
       res.status(201).json({
         success: true,
@@ -111,6 +112,7 @@ router.post(
       });
 
     } catch (err) {
+      if (err.status === 403) return res.status(403).json({success:false,code:err.code,message:err.message});
       console.error("Create User Error:", err);
 
       res.status(500).json({
@@ -208,7 +210,7 @@ router.post("/register-form",registerLimiter, protect, authorize("admin", "hr_ad
       department: departmentId,
     });
 
-    await newUser.save();
+    await saveEmployee(newUser);
 
     res.status(201).json({
       success: true,
@@ -218,6 +220,7 @@ router.post("/register-form",registerLimiter, protect, authorize("admin", "hr_ad
     });
 
   } catch (err) {
+    if (err.status === 403) return res.status(403).json({success:false,code:err.code,message:err.message});
     console.error("Register error:", err);
 
     res.status(500).json({

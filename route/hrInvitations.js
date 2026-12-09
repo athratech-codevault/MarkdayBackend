@@ -1,3 +1,4 @@
+const {lockCompany,assertCapacity}=require("../services/employeeCapacity");
 const router=require('express').Router();
 const crypto=require('crypto');
 const bcrypt=require('bcrypt');
@@ -40,9 +41,8 @@ router.post('/accept',registerLimiter,async(req,res)=>{
  if(!inv) throw fail(400,'Invalid or expired invitation');
  const company=await Company.findOne({_id:inv.companyId,status:'active',isDeleted:{$ne:true},hrMode:'separate'}).session(session);
  if(!company||String(company.hrEmail).toLowerCase()!==inv.email) throw fail(409,'HR configuration changed');
- const sub=await require('../model/Subscription').findOne({companyId:company._id,status:{$in:['active','expiring']},paymentStatus:'paid',endDate:{$gt:new Date()}}).populate('planId').session(session);
- if(!sub?.planId) throw fail(403,'Active subscription required');
- if(await User.countDocuments({companyId:company._id}).session(session)>=sub.planId.employeeLimit) throw fail(403,'Employee limit reached');
+ await lockCompany(company._id,session);
+ await assertCapacity(company._id,session);
  if(await User.exists({$or:[{email:inv.email,companyId:company._id},{phone}]}).session(session)) throw fail(409,'Account already exists');
  const dept=await Department.findOne({companyId:company._id,type:'HR'}).session(session);
  if(!dept) throw fail(409,'HR department missing');

@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const companySchema = new mongoose.Schema(
 {
+    employeeCapacityVersion: {type:Number, default:0, min:0, select:false},
     companyCode:{
         type:String,
         required:true,
@@ -105,9 +106,7 @@ const companySchema = new mongoose.Schema(
     timestamps:true
 });
 
-companySchema.index({
-    companyCode:1
-});
+
 
 companySchema.index({
     status:1
